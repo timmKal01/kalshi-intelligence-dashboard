@@ -135,9 +135,11 @@ npm test         # vitest run
 
 1. Import the repository into Vercel.
 2. Set `APIFY_TOKEN` and `APIFY_ACTOR_ID` in the project environment.
-3. Create an Upstash Redis database and set `UPSTASH_REDIS_REST_URL` and
-   `UPSTASH_REDIS_REST_TOKEN`. Vercel's filesystem is read only; without these keys the app falls
-   back to an in-memory store and says so in Settings.
+3. Add durable storage. Either install **Upstash for Redis** from the Vercel Marketplace
+   (it injects `KV_REST_API_URL` and `KV_REST_API_TOKEN`), or create a database at
+   upstash.com and set `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`. Both pairs
+   point at the same REST API and either one is read. Vercel's filesystem is read only;
+   without a store the app falls back to memory and says so in Settings.
 4. Deploy, open **Runs & Datasets**, press **Import latest**.
 5. Monitoring alerts are evaluated only when something calls the check route. `vercel.json`
    schedules `GET /api/monitors/check` once a day; set `CRON_SECRET` so only Vercel's cron

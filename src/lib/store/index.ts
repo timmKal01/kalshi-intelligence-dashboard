@@ -134,12 +134,24 @@ class UpstashStore implements DurableStore {
 
 let instance: DurableStore | null = null;
 
+/**
+ * Two sets of names reach the same Upstash REST API:
+ * - UPSTASH_REDIS_REST_URL / _TOKEN, when the database was created by hand.
+ * - KV_REST_API_URL / KV_REST_API_TOKEN, which is what the Upstash integration
+ *   on the Vercel Marketplace injects. Same endpoint, same protocol.
+ * Either pair is enough; the UPSTASH_* names win when both exist.
+ */
+export function resolveRedis(): { url: string; token: string } | null {
+    const url = process.env.UPSTASH_REDIS_REST_URL ?? process.env.KV_REST_API_URL;
+    const token = process.env.UPSTASH_REDIS_REST_TOKEN ?? process.env.KV_REST_API_TOKEN;
+    return url && token ? { url, token } : null;
+}
+
 export function getStore(): DurableStore {
     if (instance) return instance;
-    const url = process.env.UPSTASH_REDIS_REST_URL;
-    const token = process.env.UPSTASH_REDIS_REST_TOKEN;
-    if (url && token) {
-        instance = new UpstashStore(url, token);
+    const redis = resolveRedis();
+    if (redis) {
+        instance = new UpstashStore(redis.url, redis.token);
         return instance;
     }
     if (process.env.VERCEL) {

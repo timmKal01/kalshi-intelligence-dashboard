@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { FileStore, MemoryStore, STORE_KEYS, setStoreForTests, getStore } from '@/lib/store';
+import { FileStore, MemoryStore, STORE_KEYS, setStoreForTests, getStore, resolveRedis } from '@/lib/store';
 
 const created: string[] = [];
 
@@ -45,6 +45,31 @@ describe('FileStore', () => {
     });
 });
 
+const REDIS_KEYS = ['UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN', 'KV_REST_API_URL', 'KV_REST_API_TOKEN', 'VERCEL'] as const;
+
+function withEnv(overrides: Record<string, string | undefined>, run: () => void) {
+    const saved = new Map<string, string | undefined>();
+    for (const key of REDIS_KEYS) {
+        saved.set(key, process.env[key]);
+        delete process.env[key];
+    }
+    for (const [key, value] of Object.entries(overrides)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+    }
+    setStoreForTests(null);
+    try {
+        run();
+    } finally {
+        for (const key of REDIS_KEYS) {
+            const value = saved.get(key);
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+        }
+        setStoreForTests(null);
+    }
+}
+
 describe('getStore', () => {
     it('uses the filesystem outside Vercel and survives a test override reset', () => {
         const store = getStore();
@@ -55,5 +80,33 @@ describe('getStore', () => {
     it('exposes stable keys', () => {
         expect(STORE_KEYS.watchlists).toBe('watchlists');
         expect(STORE_KEYS.monitors).toBe('monitors');
+    });
+
+    it('reads the KV_* names the Vercel Upstash integration injects', () => {
+        withEnv({ KV_REST_API_URL: 'https://example.upstash.io', KV_REST_API_TOKEN: 'token' }, () => {
+            const store = getStore();
+            expect(store.kind).toBe('upstash');
+            expect(store.describe()).toMatch(/Upstash/);
+        });
+    });
+
+    it('prefers the UPSTASH_* names when both pairs exist', () => {
+        withEnv(
+            {
+                UPSTASH_REDIS_REST_URL: 'https://primary.upstash.io',
+                UPSTASH_REDIS_REST_TOKEN: 'primary',
+                KV_REST_API_URL: 'https://other.upstash.io',
+                KV_REST_API_TOKEN: 'other',
+            },
+            () => {
+                expect(resolveRedis()).toEqual({ url: 'https://primary.upstash.io', token: 'primary' });
+            },
+        );
+    });
+
+    it('falls back to memory on Vercel with no Redis pair', () => {
+        withEnv({ VERCEL: '1' }, () => {
+            expect(getStore().kind).toBe('memory');
+        });
     });
 });

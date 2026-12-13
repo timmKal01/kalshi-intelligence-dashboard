@@ -40,7 +40,7 @@ const ENV = [
     {
         key: 'UPSTASH_REDIS_REST_URL / TOKEN',
         required: false,
-        note: 'Required on Vercel, where the filesystem is read only. Without them the app falls back to an in-memory store and says so.',
+        note: 'Required on Vercel, where the filesystem is read only. The Upstash integration on the Vercel Marketplace injects the same endpoint as KV_REST_API_URL / KV_REST_API_TOKEN, and either pair is read. Without them the app falls back to an in-memory store and says so.',
     },
     { key: 'DATA_DIR', required: false, note: 'Local only. Where the JSON store lives. Defaults to .data in the project root.' },
     { key: 'RUN_API_SECRET', required: false, note: 'If set, starting a run requires the x-run-secret header. Imports and reads stay open.' },
