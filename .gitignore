@@ -1,0 +1,23 @@
+# dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# next
+.next/
+out/
+tsconfig.tsbuildinfo
+
+# local data and secrets
+.data/
+.env
+.env.local
+.env.*.local
+
+# logs and OS files
+*.log
+.DS_Store
+Thumbs.db
+
+# vercel
+.vercel
