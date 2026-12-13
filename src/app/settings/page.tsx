@@ -44,7 +44,7 @@ const ENV = [
     },
     { key: 'DATA_DIR', required: false, note: 'Local only. Where the JSON store lives. Defaults to .data in the project root.' },
     { key: 'RUN_API_SECRET', required: false, note: 'If set, starting a run requires the x-run-secret header. Imports and reads stay open.' },
-    { key: 'CRON_SECRET', required: false, note: 'If set, POST /api/monitors/check requires it, so only your cron can evaluate alerts.' },
+    { key: 'CRON_SECRET', required: false, note: 'If set, the scheduled GET /api/monitors/check requires it as a Bearer token. The Monitoring page uses POST and is rate limited.' },
     { key: 'ALERT_WEBHOOK_URL', required: false, note: 'Optional POST target for fired alerts. A failed webhook never fails the check.' },
     { key: 'APIFY_HISTORY_STORE', required: false, note: 'Name of the Actor key-value store that holds per market snapshot history. Defaults to the actor default.' },
     { key: 'KALSHI_API_BASE', required: false, note: 'Override the public Kalshi base URL used by the on demand order book reader.' },
@@ -59,7 +59,7 @@ const FEATURES: Array<{ name: string; done: boolean; note: string }> = [
     { name: 'Live order book levels for one market', done: true, note: 'Read on demand from Kalshi, clearly labelled as a separate source from the Actor aggregate.' },
     { name: 'Demo mode when credentials are missing', done: true, note: 'Every row and every screen is labelled demo; demo rows never mix with live rows.' },
     { name: 'Unit tests for normalization, metrics, filtering and validation', done: true, note: 'Vitest, no network. Run npm test.' },
-    { name: 'Background worker for alerts', done: false, note: 'The app has no queue or scheduler process. Point a Vercel Cron at POST /api/monitors/check.' },
+    { name: 'Background worker for alerts', done: false, note: 'The app has no queue or scheduler process. vercel.json schedules GET /api/monitors/check once a day.' },
     { name: 'Multi user accounts and per user watchlists', done: false, note: 'The store is single tenant by design. Add auth and a tenant prefix before opening it to a team.' },
     { name: 'Event titles as Kalshi shows them', done: false, note: 'The Actor dataset has no event title field. Groups are derived from the event ticker.' },
     { name: 'Price levels from the Actor itself', done: false, note: 'The Actor stores aggregate depth only. Level ladders come from Kalshi on demand.' },
@@ -163,7 +163,7 @@ export default function SettingsPage() {
                         <li>Set APIFY_TOKEN and APIFY_ACTOR_ID in the project environment.</li>
                         <li>Create an Upstash Redis database and set the REST URL and token, so watchlists survive.</li>
                         <li>Deploy. Open the Runs page and press Import latest.</li>
-                        <li>Optional: add a cron entry for POST /api/monitors/check, and set CRON_SECRET.</li>
+                        <li>Optional: vercel.json already schedules GET /api/monitors/check daily. Set CRON_SECRET so only the cron can run it.</li>
                     </ol>
                 </Panel>
                 <Panel>

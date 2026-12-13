@@ -243,8 +243,8 @@ export default function MonitoringPage() {
             </Panel>
 
             <p className="mt-2 text-[10.5px] leading-relaxed text-dim">
-                In production, call POST /api/monitors/check from a Vercel Cron entry and set CRON_SECRET, which the route then requires. The page calls the same
-                route. No alert is produced from a live Kalshi read: every check runs over the imported snapshot.
+                In production, vercel.json calls GET /api/monitors/check once a day, and CRON_SECRET protects that call. The page posts to the same route,
+                which is rate limited. No alert is produced from a live Kalshi read: every check runs over the imported snapshot.
             </p>
             {loading ? <span className="sr-only">Loading</span> : null}
         </div>

@@ -88,6 +88,7 @@ POST   /api/monitors
 PATCH  /api/monitors/[id]
 DELETE /api/monitors/[id]
 POST   /api/monitors/check              evaluate rules over the cached snapshot
+GET    /api/monitors/check              same evaluation, for Vercel Cron
 GET    /api/runs                        Actor runs and configuration state
 POST   /api/runs                        start a run (rate limited, optional secret)
 GET    /api/runs/[runId]                run detail and a dataset preview
@@ -138,8 +139,10 @@ npm test         # vitest run
    `UPSTASH_REDIS_REST_TOKEN`. Vercel's filesystem is read only; without these keys the app falls
    back to an in-memory store and says so in Settings.
 4. Deploy, open **Runs & Datasets**, press **Import latest**.
-5. Optional: add a cron entry that calls `POST /api/monitors/check` and set `CRON_SECRET`, so only
-   the cron can evaluate alerts. The Monitoring page calls the same route on demand.
+5. Monitoring alerts are evaluated only when something calls the check route. `vercel.json`
+   schedules `GET /api/monitors/check` once a day; set `CRON_SECRET` so only Vercel's cron
+   (which sends it as `Authorization: Bearer <secret>`) can use that scheduled path. The
+   Monitoring page uses `POST` to the same route and is rate limited per IP.
 
 There is no background worker in this app. Alerts exist only when something calls the check route.
 
@@ -178,8 +181,8 @@ discovery run of 50 markets is roughly five cents; trades and candles add rows a
 
 ## Pending, by design
 
-- **Background scheduler.** No queue or worker process. Point a Vercel Cron at
-  `POST /api/monitors/check`; the app will not poll on its own.
+- **Background scheduler.** No queue or worker process. `vercel.json` schedules
+  `GET /api/monitors/check` daily; the app will not poll on its own.
 - **Accounts and multi tenancy.** The store is single tenant. Add auth and a tenant prefix before
   opening it to a team.
 - **Kalshi event titles.** The Actor dataset has no event title field, so groups are derived from
