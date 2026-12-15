@@ -1,5 +1,6 @@
-import { evaluateMonitors, listAlerts } from '@/lib/data/monitors';
+import { evaluateAllMonitors, evaluateMonitors, listAlerts } from '@/lib/data/monitors';
 import { loadSnapshot } from '@/lib/data/snapshot-service';
+import { requireUser } from '@/lib/auth/guard';
 import { ok, fail, errorResponse, writeLimit } from '@/lib/api/http';
 
 export const dynamic = 'force-dynamic';
@@ -11,25 +12,11 @@ export const maxDuration = 60;
  *
  * Two ways in, with different protection:
  * - GET is the scheduled path for Vercel Cron (see vercel.json). When
- *   CRON_SECRET is set, this one requires `Authorization: Bearer <secret>`,
- *   which is exactly the header Vercel Cron sends.
- * - POST is the in-app path used by the Monitoring page, rate limited per IP.
- *   It cannot carry a secret, so CRON_SECRET does not apply to it.
+ *   CRON_SECRET is set, this one requires `Authorization: Bearer <secret>`.
+ *   It evaluates every account's rules.
+ * - POST is the in-app path used by the Monitoring page, signed in, rate
+ *   limited per IP. It only evaluates the caller's own rules.
  */
-async function evaluate(request: Request) {
-    const limited = writeLimit(request, 'monitors:check', 12, 60_000);
-    if (limited) return limited;
-
-    try {
-        const snapshot = await loadSnapshot();
-        const result = await evaluateMonitors(snapshot);
-        return ok({ ...result, provenance: snapshot.provenance, recent: (await listAlerts()).slice(0, 20) });
-    } catch (error) {
-        return errorResponse(error);
-    }
-}
-
-/** Vercel Cron uses GET. Protected by CRON_SECRET when that variable is set. */
 export async function GET(request: Request) {
     const cronSecret = process.env.CRON_SECRET;
     if (cronSecret) {
@@ -39,10 +26,24 @@ export async function GET(request: Request) {
             return fail('This endpoint requires the CRON_SECRET header.', 401);
         }
     }
-    return evaluate(request);
+    try {
+        const snapshot = await loadSnapshot();
+        const result = await evaluateAllMonitors(snapshot);
+        return ok({ ...result, provenance: snapshot.provenance });
+    } catch (error) {
+        return errorResponse(error);
+    }
 }
 
-/** The Monitoring page uses POST. Rate limited, no secret required. */
 export async function POST(request: Request) {
-    return evaluate(request);
+    const limited = writeLimit(request, 'monitors:check', 12, 60_000);
+    if (limited) return limited;
+    try {
+        const user = await requireUser();
+        const snapshot = await loadSnapshot();
+        const result = await evaluateMonitors(snapshot, user.id);
+        return ok({ ...result, provenance: snapshot.provenance, recent: (await listAlerts(user.id)).slice(0, 20) });
+    } catch (error) {
+        return errorResponse(error);
+    }
 }

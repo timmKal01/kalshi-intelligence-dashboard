@@ -1,329 +1,358 @@
 'use client';
 
 import Link from 'next/link';
-import { Activity, Clock, Database, Layers, Percent, ShieldAlert, Star, TrendingUp, Users } from 'lucide-react';
-import type { Overview } from '@/types';
+import {
+    Activity,
+    BarChart3,
+    Bell,
+    BookOpenCheck,
+    CalendarDays,
+    Check,
+    Database,
+    LineChart,
+    Lock,
+    Star,
+    Table2,
+} from 'lucide-react';
 import { useApi } from '@/lib/client/api';
-import { fmtDateTime, fmtDuration, fmtMoney, fmtNumber, fmtProbability, fmtRelative } from '@/lib/format';
-import { Badge, Button, EmptyState, ErrorPanel, Panel, PanelHeader, RefreshButton, Table, TD, TH, TR, TableSkeleton, Stat } from '@/components/ui/primitives';
-import { DataModeNotice, PageHeader, Warnings } from '@/components/common/data-mode';
-import { MarketPriceChart, ProbabilityChart, VolumeChart } from '@/components/charts/terminal-charts';
-import { MarketLink, MethodNote, ProbabilityCell, StatusBadge, VolumeCell } from '@/components/common/market-bits';
+import { fmtNumber, fmtProbability } from '@/lib/format';
+import { Badge, Button, Panel, PanelHeader } from '@/components/ui/primitives';
 
-export default function OverviewPage() {
-    const { data, error, loading, refresh } = useApi<Overview>('/api/overview', { refreshMs: 120_000 });
+interface Teaser {
+    snapshot: {
+        provenance: {
+            mode: 'live' | 'demo';
+            demoReason: string | null;
+            runId: string | null;
+            collectedAt: string;
+            importedAt: string;
+        };
+        counts: { markets: number; events: number; categories: number; trades: number; candles: number };
+    } | null;
+    provenance: { mode: 'live' | 'demo'; demoReason?: string | null };
+    metrics: {
+        activeMarkets: number;
+        volume24h: number;
+        openInterest: number;
+        averageProbability: number | null;
+        medianSpread: number | null;
+        pricedShare: number | null;
+    } | null;
+    markets: Array<{
+        ticker: string;
+        title: string | null;
+        category: string | null;
+        status: string | null;
+        impliedProbability: number | null;
+        volume24h: number | null;
+        spread: number | null;
+        closeTime: string | null;
+    }>;
+    plans: {
+        free: { label: string; markets: number; watchlists: number; monitors: number; csv: boolean; liveLevels: boolean; runStart: boolean };
+        pro: { label: string; markets: number; watchlists: number; monitors: number; csv: boolean; liveLevels: boolean; runStart: boolean };
+    };
+}
 
-    if (error && !data) {
-        return (
-            <Panel>
-                <ErrorPanel message={error} onRetry={refresh} />
-            </Panel>
-        );
-    }
-    if (!data) {
-        return (
-            <div className="space-y-3">
-                <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-                    {Array.from({ length: 8 }).map((_, index) => (
-                        <div key={index} className="panel h-[74px] p-3">
-                            <div className="skeleton h-2 w-16" />
-                            <div className="skeleton mt-3 h-4 w-24" />
-                        </div>
-                    ))}
-                </div>
-                <Panel>
-                    <TableSkeleton rows={10} columns={6} />
-                </Panel>
-            </div>
-        );
-    }
+const FEATURES = [
+    { icon: Table2, title: 'Market Explorer', note: 'Filter by text, category, status, probability, spread, volume and open interest.' },
+    { icon: LineChart, title: 'Market Analytics', note: 'Probability distribution, category breakdown, spread quality and priced coverage.' },
+    { icon: CalendarDays, title: 'Events', note: 'Markets grouped by event ticker, with the group label clearly marked as derived.' },
+    { icon: Activity, title: 'Trading Activity', note: 'Public trade prints with block trade filter and size. Trades never identify a trader.' },
+    { icon: BookOpenCheck, title: 'Order Book', note: 'Stored aggregate depth, plus a separately labelled live level ladder on Pro.' },
+    { icon: Bell, title: 'Market Monitoring', note: 'Threshold rules on probability moves, volume, spread, large trades and expiry.' },
+    { icon: Star, title: 'Watchlists', note: 'Saved per account. A ticker the latest run did not return is kept and flagged.' },
+    { icon: Database, title: 'Runs & Datasets', note: 'Import an Actor run by id, preview its dataset, and download the rows as CSV on Pro.' },
+];
 
-    const metrics = data.metrics;
-    const demo = data.provenance.mode === 'demo';
-    const hasHistory = data.probabilitySeries.length > 0;
+function planRows(plan: Teaser['plans']['free']): string[] {
+    return [
+        `${fmtNumber(plan.markets)} markets per explorer query`,
+        `${plan.watchlists} watchlists`,
+        `${plan.monitors} monitor rules`,
+        plan.csv ? 'CSV export' : 'No CSV export',
+        plan.liveLevels ? 'Live order book levels' : 'No live order book levels',
+        plan.runStart ? 'Start Actor runs from the dashboard' : 'Actor runs cannot be started from the dashboard',
+    ];
+}
+
+export default function LandingPage() {
+    const { data, error, loading } = useApi<Teaser>('/api/public/teaser');
+    const { data: me } = useApi<{ user: { email: string; plan: { label: string } } }>('/api/auth/me');
 
     return (
-        <div>
-            <PageHeader
-                title="Market overview"
-                description="What the latest imported Actor run says about the prediction markets it covers: depth of activity, where probability sits, and what changed."
-                actions={<RefreshButton onClick={refresh} loading={loading} />}
-            />
-            <DataModeNotice provenance={data.provenance} />
-            <Warnings items={data.warnings} />
-
-            <div className="mb-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-                <Stat label="Active markets" value={fmtNumber(metrics.activeMarkets)} sub={`${data.counts.events} event groups`} icon={<Layers size={13} />} />
-                <Stat label="24h volume" value={fmtNumber(metrics.volume24h, { compact: true })} sub="contracts traded in 24h" icon={<Activity size={13} />} />
-                <Stat label="Open interest" value={fmtNumber(metrics.openInterest, { compact: true })} sub="contracts still open" icon={<Database size={13} />} />
-                <Stat
-                    label="Average probability"
-                    value={<span title={metrics.avgProbabilityBasis === 'midpoint' ? 'Every average uses the bid/ask midpoint' : 'A mix of midpoint, last trade and one-sided quotes'}>{fmtProbability(metrics.averageProbability)}</span>}
-                    sub={metrics.avgProbabilityBasis === 'midpoint' ? 'mean bid/ask midpoint' : 'mixed basis, see tooltip'}
-                    icon={<Percent size={13} />}
-                />
-                <Stat label="Median spread" value={metrics.medianSpread === null ? '—' : `${(metrics.medianSpread * 100).toFixed(1)}¢`} sub="YES bid to YES ask" icon={<TrendingUp size={13} />} />
-                <Stat label="Priced market share" value={metrics.pricedShare === null ? '—' : `${metrics.pricedShare}%`} sub="markets with a usable quote" icon={<Users size={13} />} />
-                <Stat label="Watched" value={fmtNumber(metrics.watchlistMarkets)} sub={`${metrics.monitored} enabled monitor(s)`} icon={<Star size={13} />} />
-                <Stat
-                    label="Attention flags"
-                    value={fmtNumber(metrics.unusualActivity)}
-                    sub={`${metrics.approachingResolution} close within 7 days · ${metrics.recentlyListed} listed this week`}
-                    icon={<ShieldAlert size={13} />}
-                />
-            </div>
-
-            <div className="mb-3 grid gap-3 xl:grid-cols-[1.6fr_1fr]">
-                <Panel>
-                    <PanelHeader
-                        title="Implied probability"
-                        subtitle={hasHistory ? 'Daily mean across markets that have candles' : 'No candle history imported yet'}
-                        action={data.provenance.mode === 'live' ? <Badge tone="outline">from candles</Badge> : <Badge tone="amber">demo</Badge>}
-                    />
-                    <ProbabilityChart data={data.probabilitySeries} />
-                </Panel>
-                <Panel>
-                    <PanelHeader title="Volume by day" subtitle="Contracts traded per candle day" />
-                    <VolumeChart data={data.volumeSeries} />
-                </Panel>
-            </div>
-
-            <div className="mb-3 grid gap-3 xl:grid-cols-[1.6fr_1fr]">
-                <Panel>
-                    <PanelHeader
-                        title="Most traded markets"
-                        subtitle="Ranked by 24h volume in this snapshot"
-                        action={
-                            <Link href="/explorer" className="text-[11px] text-accent hover:underline">
-                                Open explorer
+        <div className="min-h-screen">
+            <header className="sticky top-0 z-20 border-b border-line bg-bg/85 backdrop-blur">
+                <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
+                    <Link href="/" className="flex items-center gap-2">
+                        <span className="grid h-7 w-7 place-items-center rounded-md border border-accent/30 bg-accent/10 text-accent">
+                            <BarChart3 size={15} />
+                        </span>
+                        <span className="text-[13px] font-semibold tracking-tight text-ink">Kalshi Market Intelligence</span>
+                    </Link>
+                    <div className="flex items-center gap-2">
+                        {me?.user ? (
+                            <Link href="/overview">
+                                <Button variant="primary" size="sm">
+                                    Open terminal
+                                </Button>
                             </Link>
-                        }
-                    />
-                    {data.topByVolume.length ? (
-                        <Table>
-                            <thead>
-                                <tr>
-                                    <TH>Market</TH>
-                                    <TH>Category</TH>
-                                    <TH align="right">Probability</TH>
-                                    <TH align="right">24h volume</TH>
-                                    <TH align="right">Spread</TH>
-                                    <TH>Status</TH>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {data.topByVolume.map((market) => (
-                                    <TR key={market.marketTicker}>
-                                        <TD>
-                                            <MarketLink ticker={market.marketTicker} title={market.title} />
-                                        </TD>
-                                        <TD className="text-[11px] text-muted">{market.category ?? '—'}</TD>
-                                        <TD align="right">
-                                            <ProbabilityCell value={market.impliedProbability} />
-                                        </TD>
-                                        <TD align="right">
-                                            <VolumeCell value={market.volume} />
-                                        </TD>
-                                        <TD align="right" className="text-[11px] text-muted">
-                                            {market.spread === null ? <span className="text-dim">—</span> : `${(market.spread * 100).toFixed(1)}¢`}
-                                        </TD>
-                                        <TD>
-                                            <StatusBadge status={market.status} />
-                                        </TD>
-                                    </TR>
-                                ))}
-                            </tbody>
-                        </Table>
-                    ) : (
-                        <EmptyState
-                            title="No markets in this snapshot"
-                            message="Import a successful run from the Runs page, or start a discovery run."
-                            action={
-                                <Link href="/runs">
-                                    <Button variant="primary" size="sm">
-                                        Open runs
+                        ) : (
+                            <>
+                                <Link href="/sign-in">
+                                    <Button variant="secondary" size="sm">
+                                        Sign in
                                     </Button>
                                 </Link>
-                            }
-                        />
-                    )}
-                </Panel>
+                                <Link href="/sign-up">
+                                    <Button variant="primary" size="sm">
+                                        Create free account
+                                    </Button>
+                                </Link>
+                            </>
+                        )}
+                    </div>
+                </div>
+            </header>
 
-                <div className="space-y-3">
+            <main>
+                <section className="mx-auto max-w-6xl px-4 pb-10 pt-14">
+                    <div className="max-w-3xl">
+                        <Badge tone="outline">Prediction market terminal</Badge>
+                        <h1 className="mt-4 text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
+                            Read Kalshi prediction markets in one place
+                        </h1>
+                        <p className="mt-4 max-w-2xl text-[14px] leading-relaxed text-muted">
+                            Kalshi Market Intelligence reads the public dataset of the{' '}
+                            <a
+                                className="text-accent hover:underline"
+                                href="https://apify.com/m_ctim/kalshi-market-intelligence"
+                                target="_blank"
+                                rel="noreferrer"
+                            >
+                                kalshi-market-intelligence
+                            </a>{' '}
+                            Apify Actor: market discovery, probability analytics, public trade activity, order book depth, watchlists and
+                            monitoring. Every number carries the run it came from, and a missing value is shown as a dash, never as zero.
+                        </p>
+                        <div className="mt-6 flex flex-wrap items-center gap-3">
+                            {me?.user ? (
+                                <Link href="/overview">
+                                    <Button variant="primary" size="md">
+                                        Open the terminal
+                                    </Button>
+                                </Link>
+                            ) : (
+                                <>
+                                    <Link href="/sign-up">
+                                        <Button variant="primary" size="md">
+                                            Create a free account
+                                        </Button>
+                                    </Link>
+                                    <Link href="/sign-in">
+                                        <Button variant="secondary" size="md">
+                                            Sign in
+                                        </Button>
+                                    </Link>
+                                </>
+                            )}
+                        </div>
+                        <p className="mt-3 flex items-center gap-1.5 text-[11px] text-dim">
+                            <Lock size={11} /> The terminal is private. The public page shows aggregate counts and three markets only.
+                        </p>
+                    </div>
+                </section>
+
+                <section className="mx-auto max-w-6xl px-4 pb-12">
                     <Panel>
                         <PanelHeader
-                            title="Largest moves"
-                            subtitle={data.topMovers.length ? 'Change in probability points, first to last candle' : 'Needs candle history'}
+                            title="Live teaser"
+                            subtitle={
+                                data?.snapshot
+                                    ? data.snapshot.provenance.mode === 'live'
+                                        ? `Aggregate counts from the latest imported Actor run${data.snapshot.provenance.runId ? ` (${data.snapshot.provenance.runId})` : ''}`
+                                        : 'Sample rows, clearly labelled demo'
+                                    : 'Reading the latest snapshot'
+                            }
+                            action={
+                                data?.snapshot ? (
+                                    <Badge tone={data.snapshot.provenance.mode === 'live' ? 'up' : 'amber'}>
+                                        {data.snapshot.provenance.mode === 'live' ? 'Live actor data' : 'Demo data'}
+                                    </Badge>
+                                ) : null
+                            }
                         />
-                        {data.topMovers.length ? (
-                            <div className="divide-y divide-line-soft">
-                                {data.topMovers.map((mover) => (
-                                    <div key={mover.ticker} className="flex items-center justify-between gap-3 px-3 py-2">
-                                        <MarketLink ticker={mover.ticker} title={mover.title} className="flex-1" />
-                                        <div className="shrink-0 text-right">
-                                            <div className={`tnum text-[12px] ${mover.change > 0 ? 'text-up' : mover.change < 0 ? 'text-down' : 'text-muted'}`}>
-                                                {mover.change > 0 ? '+' : ''}
-                                                {mover.change.toFixed(2)} pts
-                                            </div>
-                                            <div className="tnum text-[10px] text-dim">
-                                                {fmtProbability(mover.from, 1)} → {fmtProbability(mover.to, 1)}
-                                            </div>
-                                        </div>
+                        {loading && !data ? (
+                            <div className="grid gap-3 p-4 sm:grid-cols-3">
+                                {Array.from({ length: 3 }).map((_, index) => (
+                                    <div key={index} className="rounded-md border border-line-soft p-3">
+                                        <div className="skeleton h-2 w-20" />
+                                        <div className="skeleton mt-3 h-4 w-28" />
                                     </div>
                                 ))}
                             </div>
-                        ) : (
-                            <EmptyState
-                                title="No historical candles"
-                                message="Moves need at least two candles per market. Run the Actor with includeHistoricalCandles on, then import that run."
-                            />
-                        )}
-                    </Panel>
-
-                    <Panel>
-                        <PanelHeader title="Largest open interest" subtitle="Contracts still held" />
-                        {data.topByOpenInterest.length ? (
-                            <div className="divide-y divide-line-soft">
-                                {data.topByOpenInterest.map((market) => (
-                                    <div key={market.marketTicker} className="flex items-center justify-between gap-3 px-3 py-2">
-                                        <MarketLink ticker={market.marketTicker} title={market.title} className="flex-1" />
-                                        <span className="tnum shrink-0 text-[12px] text-ink">{fmtNumber(market.openInterest, { compact: true })}</span>
-                                    </div>
-                                ))}
-                            </div>
-                        ) : (
-                            <EmptyState title="No open interest reported" />
-                        )}
-                    </Panel>
-                </div>
-            </div>
-
-            <div className="grid gap-3 xl:grid-cols-[1fr_1fr_1.1fr]">
-                <Panel>
-                    <PanelHeader title="Recently updated at source" subtitle="Kalshi's own update timestamp, not our import time" />
-                    {data.recentlyUpdated.length ? (
-                        <div className="divide-y divide-line-soft">
-                            {data.recentlyUpdated.map((market) => (
-                                <div key={market.marketTicker} className="flex items-center justify-between gap-2 px-3 py-2">
-                                    <MarketLink ticker={market.marketTicker} title={market.title} className="flex-1" />
-                                    <span className="shrink-0 text-[10px] text-dim">{fmtRelative(market.rawSourceUpdatedAt ?? market.collectedAt)}</span>
+                        ) : error && !data ? (
+                            <p className="p-4 text-[12px] text-amber">{error}</p>
+                        ) : data?.snapshot && data.metrics ? (
+                            <>
+                                {data.snapshot.provenance.mode === 'demo' ? (
+                                    <p className="mx-4 mt-3 rounded border border-amber/30 bg-amber/[0.07] px-3 py-2 text-[11px] leading-relaxed text-amber">
+                                        These are generated sample rows, not live prices.{' '}
+                                        {data.snapshot.provenance.demoReason ? `Reason: ${data.snapshot.provenance.demoReason}` : ''}
+                                    </p>
+                                ) : null}
+                                <div className="grid gap-2 p-4 sm:grid-cols-2 lg:grid-cols-4">
+                                    <TeaserStat label="Markets in snapshot" value={fmtNumber(data.snapshot.counts.markets)} sub={`${data.snapshot.counts.events} derived event groups`} />
+                                    <TeaserStat label="24h volume" value={fmtNumber(data.metrics.volume24h, { compact: true })} sub="contracts traded" />
+                                    <TeaserStat label="Open interest" value={fmtNumber(data.metrics.openInterest, { compact: true })} sub="contracts still open" />
+                                    <TeaserStat
+                                        label="Average probability"
+                                        value={fmtProbability(data.metrics.averageProbability)}
+                                        sub={data.metrics.medianSpread === null ? 'median spread not reported' : `median spread ${(data.metrics.medianSpread * 100).toFixed(1)}¢`}
+                                    />
                                 </div>
-                            ))}
-                        </div>
-                    ) : (
-                        <EmptyState title="Nothing to show" />
-                    )}
-                </Panel>
+                                {data.markets.length ? (
+                                    <div className="border-t border-line-soft p-4">
+                                        <div className="mb-2 text-[10px] uppercase tracking-[0.09em] text-dim">Three most traded markets</div>
+                                        <div className="divide-y divide-line-soft rounded-md border border-line-soft">
+                                            {data.markets.map((market) => (
+                                                <div key={market.ticker} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+                                                    <div className="min-w-0 flex-1">
+                                                        <div className="truncate text-[12px] text-ink">{market.title ?? market.ticker}</div>
+                                                        <div className="mt-0.5 flex items-center gap-2 text-[10px] text-dim">
+                                                            <span className="font-mono">{market.ticker}</span>
+                                                            {market.category ? <span>· {market.category}</span> : null}
+                                                        </div>
+                                                    </div>
+                                                    <div className="flex items-center gap-4 text-right">
+                                                        <div>
+                                                            <div className="tnum text-[12px] text-ink">{fmtProbability(market.impliedProbability)}</div>
+                                                            <div className="text-[10px] text-dim">probability</div>
+                                                        </div>
+                                                        <div>
+                                                            <div className="tnum text-[12px] text-ink">{fmtNumber(market.volume24h, { compact: true })}</div>
+                                                            <div className="text-[10px] text-dim">24h volume</div>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                        <p className="mt-2 text-[10.5px] text-dim">
+                                            Collected {new Date(data.snapshot.provenance.collectedAt).toLocaleString('en-US')}. Sign in for the full terminal.
+                                        </p>
+                                    </div>
+                                ) : null}
+                            </>
+                        ) : (
+                            <p className="p-4 text-[12px] text-muted">No snapshot has been imported yet.</p>
+                        )}
+                    </Panel>
+                </section>
 
-                <Panel>
-                    <PanelHeader title="Notes from the run" subtitle="Uncharged rows the Actor returned" />
-                    {data.notes.length ? (
-                        <div className="divide-y divide-line-soft">
-                            {data.notes.map((note) => (
-                                <p key={note} className="px-3 py-2 text-[11px] leading-relaxed text-muted">
-                                    {note}
-                                </p>
-                            ))}
-                        </div>
-                    ) : (
-                        <EmptyState title="No notes" message="A run with rows normally has none." />
-                    )}
-                </Panel>
+                <section className="mx-auto max-w-6xl px-4 pb-12">
+                    <h2 className="text-xl font-semibold tracking-tight text-ink">What is inside the terminal</h2>
+                    <p className="mt-1 max-w-2xl text-[12.5px] leading-relaxed text-muted">
+                        Every screen reads the same imported snapshot, and every response states whether the rows are live or demo.
+                    </p>
+                    <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                        {FEATURES.map((feature) => {
+                            const Icon = feature.icon;
+                            return (
+                                <div key={feature.title} className="panel p-3.5">
+                                    <div className="flex items-center gap-2 text-[12.5px] font-medium text-ink">
+                                        <Icon size={14} className="text-accent" />
+                                        {feature.title}
+                                    </div>
+                                    <p className="mt-1.5 text-[11px] leading-relaxed text-muted">{feature.note}</p>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </section>
 
-                <Panel>
-                    <PanelHeader
-                        title="Recent actor runs"
-                        subtitle={demo ? 'Unavailable in demo mode' : 'Newest first'}
-                        action={
-                            <Link href="/runs" className="text-[11px] text-accent hover:underline">
-                                All runs
-                            </Link>
-                        }
-                    />
-                    {data.runs.length ? (
-                        <Table>
-                            <thead>
-                                <tr>
-                                    <TH>Run</TH>
-                                    <TH>Status</TH>
-                                    <TH align="right">Rows</TH>
-                                    <TH align="right">Duration</TH>
-                                    <TH align="right">Started</TH>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {data.runs.slice(0, 6).map((run) => (
-                                    <TR key={run.id}>
-                                        <TD className="font-mono text-[10px] text-muted">{run.id.slice(0, 10)}</TD>
-                                        <TD>
-                                            <span className={run.status === 'SUCCEEDED' ? 'text-[10px] uppercase text-up' : run.status === 'FAILED' ? 'text-[10px] uppercase text-down' : 'text-[10px] uppercase text-amber'}>
-                                                {run.status}
-                                            </span>
-                                        </TD>
-                                        <TD align="right" className="text-[11px] text-muted">
-                                            {fmtNumber(run.stats?.itemCount ?? null)}
-                                        </TD>
-                                        <TD align="right" className="text-[11px] text-muted">
-                                            {fmtDuration(run.stats?.durationMillis)}
-                                        </TD>
-                                        <TD align="right" className="text-[10px] text-dim">
-                                            {run.startedAt ? fmtRelative(run.startedAt) : '—'}
-                                        </TD>
-                                    </TR>
+                <section id="pricing" className="mx-auto max-w-6xl px-4 pb-16">
+                    <h2 className="text-xl font-semibold tracking-tight text-ink">Plans</h2>
+                    <p className="mt-1 max-w-2xl text-[12.5px] leading-relaxed text-muted">
+                        Create an account and use the Free plan for as long as you like. Pro unlocks larger limits and exports. Payments are
+                        handled by Polar as merchant of record, and the current price is shown on the checkout page.
+                    </p>
+                    <div className="mt-5 grid gap-3 md:grid-cols-2">
+                        <Panel>
+                            <PanelHeader title="Free" subtitle="Every new account starts here" action={<Badge tone="outline">Free</Badge>} />
+                            <ul className="space-y-2 p-4 text-[12px] text-muted">
+                                {planRows(data?.plans.free ?? { label: 'Free', markets: 100, watchlists: 3, monitors: 2, csv: false, liveLevels: false, runStart: false }).map((row) => (
+                                    <li key={row} className="flex items-start gap-2">
+                                        <Check size={13} className="mt-0.5 shrink-0 text-up" />
+                                        {row}
+                                    </li>
                                 ))}
-                            </tbody>
-                        </Table>
-                    ) : (
-                        <EmptyState
-                            title="No runs visible"
-                            message={demo ? 'The dashboard is serving demo rows, so it does not call Apify.' : 'The Actor has no runs this token can see.'}
-                            icon={<Clock size={18} />}
-                        />
-                    )}
-                    {data.lastRun ? (
-                        <div className="border-t border-line-soft px-3 py-2 text-[10.5px] text-dim">
-                            Last run finished {data.lastRun.finishedAt ? fmtDateTime(data.lastRun.finishedAt) : 'not finished'} · usage{' '}
-                            {data.lastRun.usageTotalUsd === null || data.lastRun.usageTotalUsd === undefined ? 'not reported' : fmtMoney(data.lastRun.usageTotalUsd)}
-                        </div>
-                    ) : null}
-                </Panel>
-            </div>
+                            </ul>
+                            {!me?.user ? (
+                                <div className="px-4 pb-4">
+                                    <Link href="/sign-up">
+                                        <Button variant="secondary" size="sm">
+                                            Create a free account
+                                        </Button>
+                                    </Link>
+                                </div>
+                            ) : null}
+                        </Panel>
+                        <Panel>
+                            <PanelHeader title="Pro" subtitle="Billed through Polar, cancel any time" action={<Badge tone="up">Pro</Badge>} />
+                            <ul className="space-y-2 p-4 text-[12px] text-muted">
+                                {planRows(data?.plans.pro ?? { label: 'Pro', markets: 5000, watchlists: 50, monitors: 40, csv: true, liveLevels: true, runStart: true }).map((row) => (
+                                    <li key={row} className="flex items-start gap-2">
+                                        <Check size={13} className="mt-0.5 shrink-0 text-up" />
+                                        {row}
+                                    </li>
+                                ))}
+                            </ul>
+                            <div className="px-4 pb-4">
+                                {me?.user ? (
+                                    <Link href="/settings#plan">
+                                        <Button variant="primary" size="sm">
+                                            View your plan
+                                        </Button>
+                                    </Link>
+                                ) : (
+                                    <Link href="/sign-up">
+                                        <Button variant="primary" size="sm">
+                                            Create an account, then upgrade
+                                        </Button>
+                                    </Link>
+                                )}
+                            </div>
+                        </Panel>
+                    </div>
+                </section>
+            </main>
 
-            <div className="mt-3 grid gap-3 xl:grid-cols-[1.6fr_1fr]">
-                <Panel>
-                    <PanelHeader title="Probability curve, most traded market" subtitle="Bid/ask midpoint close of each candle" />
-                    <TopMarketChart tickers={data.topByVolume.slice(0, 1).map((market) => market.marketTicker)} />
-                </Panel>
-                <Panel>
-                    <PanelHeader title="Reading this page" />
-                    <ul className="space-y-2 px-3 py-2.5 text-[11px] leading-relaxed text-muted">
-                        <li>
-                            <span className="text-ink">Probability</span> is the YES bid/ask midpoint when both sides exist, then the last trade, then a
-                            one-sided quote. <MethodNote method="yes_bid_ask_midpoint" />
-                        </li>
-                        <li>
-                            <span className="text-ink">A dash</span> means the field was not in the dataset. It never means zero.
-                        </li>
-                        <li>
-                            <span className="text-ink">Volume</span> is a contract count. One contract pays $1 if it resolves in your favour.
-                        </li>
-                        <li>
-                            <span className="text-ink">Event groups</span> are derived from market tickers, because the Actor returns market rows, not event
-                            rows.
-                        </li>
-                    </ul>
-                </Panel>
-            </div>
+            <footer className="border-t border-line">
+                <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-5 text-[10.5px] leading-relaxed text-dim">
+                    <span>
+                        Data from the kalshi-market-intelligence Apify Actor. Public Kalshi data only. Trades never identify a trader, and a
+                        missing value is shown as a dash, never as zero.
+                    </span>
+                    <span className="flex items-center gap-3">
+                        <Link href="/sign-in" className="text-muted hover:text-ink">
+                            Sign in
+                        </Link>
+                        <Link href="/sign-up" className="text-muted hover:text-ink">
+                            Create account
+                        </Link>
+                    </span>
+                </div>
+            </footer>
         </div>
     );
 }
 
-/** Loads one market so the overview can show a real curve without duplicating the detail page. */
-function TopMarketChart({ tickers }: { tickers: string[] }) {
-    const ticker = tickers[0];
-    const { data } = useApi<{ candleProbability: Array<{ t: string; probability: number | null }> }>(
-        ticker ? `/api/markets/${encodeURIComponent(ticker)}` : null,
+function TeaserStat({ label, value, sub }: { label: string; value: string; sub: string }) {
+    return (
+        <div className="rounded-md border border-line-soft bg-panel-2/60 p-3">
+            <div className="text-[10px] uppercase tracking-[0.08em] text-dim">{label}</div>
+            <div className="tnum mt-1 text-[18px] font-semibold text-ink">{value}</div>
+            <div className="mt-0.5 text-[10.5px] text-dim">{sub}</div>
+        </div>
     );
-    if (!ticker) return <div className="px-3 py-6 text-[11px] text-dim">No market available.</div>;
-    return <MarketPriceChart data={data?.candleProbability ?? []} />;
 }

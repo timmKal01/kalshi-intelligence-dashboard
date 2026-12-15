@@ -30,7 +30,45 @@ Two order book sources are shown side by side and are never merged:
 
 - `actor_aggregate`: the depth the Actor measured during its run (contracts and notional per side).
 - `kalshi_public_orderbook`: a live read of the level ladder for one ticker, fetched only when you
-  press the button, labelled `live levels`.
+  press the button, labelled `live levels` (Pro plan).
+
+---
+
+## Accounts, plans and billing
+
+The landing page at `/` is public and shows aggregate counts plus at most three markets from the
+latest snapshot, labelled live or demo exactly like the terminal. Everything else sits behind an
+account: `/overview`, the explorer, analytics, events, trades, order book, monitoring, watchlists,
+runs and settings. Anonymous requests are redirected to `/sign-in`; API routes return `401`.
+
+- **Sign up** with email and password. Passwords are hashed with Node's `scrypt` and a per-user
+  salt. Sessions are random 32-byte tokens in an `HttpOnly`, `SameSite=Lax` cookie (`kid_session`),
+  and the store keeps only the SHA-256 hash of the token. Sessions slide forward for 30 days.
+- The **first account created** becomes the owner (`role: owner`). Additional owner emails can be
+  listed in `ADMIN_EMAILS`. Owners get the **Accounts** page (`/admin`).
+- **Multi tenancy:** watchlists, monitors and alerts are stored under keys that include the account
+  id (`watchlists:<userId>`, `monitors:<userId>`, `alerts:<userId>`), so one account cannot read or
+  change another's rows. The snapshot cache is shared.
+- **Polar** is the merchant of record. Checkout is created server side (`POST /api/billing/checkout`)
+  and redirects to Polar's hosted page; the customer portal (`POST /api/billing/portal`) lets a
+  subscriber update or cancel. `/api/billing/webhook` verifies Polar's Standard Webhooks signature
+  (`webhook-id`, `webhook-timestamp`, `webhook-signature` HMAC) before changing a plan. Without the
+  `POLAR_*` variables the app still works: accounts stay on Free, Settings says billing is not
+  configured, and checkout answers `412` with a clear message. No fake checkout is shown.
+
+| Limit | Free | Pro |
+| --- | --- | --- |
+| Markets per explorer query (and CSV) | 100 | 5,000 |
+| Watchlists | 3 | 50 |
+| Monitor rules | 2 | 40 |
+| CSV export (explorer, trades, run dataset) | no | yes |
+| Live order book levels (`levels=1`) | no | yes |
+| Start Actor runs from the dashboard | no | yes |
+
+Limits are enforced on the server in every route handler (`src/lib/auth/entitlement.ts`). Importing
+an existing run, reading every screen, saving up to the plan's rows and evaluating alerts stay
+available on Free. Manual Pro grants from `/admin` never expire; a Polar subscription applies until
+its `current_period_end`, after which the account falls back to Free automatically.
 
 ---
 
@@ -68,17 +106,24 @@ always returns `null`, never `0`, for an unknown.
 ### API routes
 
 All routes are server side and return `{ ok, data }` or `{ ok: false, error: { message } }`.
+Every route except the landing teaser, the auth routes and the Polar webhook requires a signed in
+session; the plan gates are noted below.
 
 ```
-GET    /api/status                      booleans and names, no secrets
+GET    /api/public/teaser               public: counts, at most 3 markets, plan limits
+POST   /api/auth/sign-up                create account, first one becomes owner
+POST   /api/auth/sign-in                email + password, sets session cookie
+POST   /api/auth/sign-out               clears session cookie and record
+GET    /api/auth/me                     current account and plan, or 401
+GET    /api/status                      account, plan and integration booleans, no secrets
 GET    /api/overview
-GET    /api/markets                     filter, sort, paginate, unique facets
+GET    /api/markets                     filter, sort, paginate, unique facets; capped by plan
 GET    /api/markets/[ticker]            one market with candles, trades, fees, sources
 GET    /api/analytics
 GET    /api/events
 GET    /api/events/[eventTicker]
-GET    /api/trades
-GET    /api/orderbook?ticker=...        stored aggregate; &levels=1 reads Kalshi live
+GET    /api/trades                      CSV needs Pro
+GET    /api/orderbook?ticker=...        stored aggregate; &levels=1 needs Pro
 GET    /api/watchlists                  lists with resolved members and stats
 POST   /api/watchlists
 PATCH  /api/watchlists/[id]             add or remove a ticker
@@ -87,15 +132,20 @@ GET    /api/monitors                    rules, alerts, summary
 POST   /api/monitors
 PATCH  /api/monitors/[id]
 DELETE /api/monitors/[id]
-POST   /api/monitors/check              evaluate rules over the cached snapshot
-GET    /api/monitors/check              same evaluation, for Vercel Cron
+POST   /api/monitors/check              evaluate only the caller's rules (signed in, rate limited)
+GET    /api/monitors/check              cron path: every account, needs CRON_SECRET Bearer
 GET    /api/runs                        Actor runs and configuration state
-POST   /api/runs                        start a run (rate limited, optional secret)
+POST   /api/runs                        start a run (Pro, rate limited, optional secret)
 GET    /api/runs/[runId]                run detail and a dataset preview
 POST   /api/runs/[runId]                import that run
-GET    /api/runs/[runId]/csv            stream the run dataset as CSV
+GET    /api/runs/[runId]/csv            stream the run dataset as CSV (Pro)
 GET    /api/snapshot                    current snapshot meta
 POST   /api/snapshot                    re-import the newest successful run
+POST   /api/billing/checkout            creates a Polar checkout session (412 if not configured)
+POST   /api/billing/portal              opens the Polar customer portal
+POST   /api/billing/webhook             public, HMAC verified, updates plan on subscription events
+GET    /api/admin/users                 owner only: list accounts (no hashes, no sessions)
+PATCH  /api/admin/users                 owner only: grant/remove Pro or disable an account
 ```
 
 Query strings and request bodies are validated with Zod. Failures return `422` with a readable
@@ -112,7 +162,8 @@ npm run dev                    # http://localhost:3000
 ```
 
 Then open **Runs & Datasets** and press **Import latest**. The first import gives every other
-screen something to read.
+screen something to read. If you are on a fresh store, visit `/sign-up` first: the account you
+create there becomes the owner.
 
 Without credentials the app still boots: it serves clearly labelled demo rows so the interface
 can be reviewed, and every screen shows the `demo` badge and the reason.
@@ -143,8 +194,16 @@ npm test         # vitest run
 4. Deploy, open **Runs & Datasets**, press **Import latest**.
 5. Monitoring alerts are evaluated only when something calls the check route. `vercel.json`
    schedules `GET /api/monitors/check` once a day; set `CRON_SECRET` so only Vercel's cron
-   (which sends it as `Authorization: Bearer <secret>`) can use that scheduled path. The
-   Monitoring page uses `POST` to the same route and is rate limited per IP.
+   (which sends it as `Authorization: Bearer <secret>`) can use that scheduled path. That path
+   evaluates every account's rules. The Monitoring page uses `POST` to the same route, signed in
+   and rate limited, and only evaluates the caller's own rules.
+6. Create an account at `/sign-up`: the first account becomes the owner and can open `/admin`.
+   List more owners in `ADMIN_EMAILS` if needed.
+7. Optional billing: create a Polar organization and a product for the Pro plan, then set
+   `POLAR_ACCESS_TOKEN`, `POLAR_PRODUCT_ID`, `POLAR_WEBHOOK_SECRET` and `POLAR_SERVER`
+   (`production` or `sandbox`). Point a Polar webhook at `https://<your-domain>/api/billing/webhook`
+   for subscription events. Until these are set, the app runs as Free-only and checkout returns
+   `412` with a clear message.
 
 There is no background worker in this app. Alerts exist only when something calls the check route.
 
@@ -165,6 +224,12 @@ discovery run of 50 markets is roughly five cents; trades and candles add rows a
 
 - Import by run id or newest successful run, with normalization, dedupe, cache caps and provenance.
 - All ten sections reading the same imported snapshot.
+- Email and password accounts with scrypt hashes, hashed session tokens, a public landing page with
+  a small live-or-demo teaser, and a private terminal behind sign-in.
+- Per-account watchlists, monitors and alerts; owner Accounts page for manual Pro grants and
+  account disabling.
+- Free and Pro plans enforced server side; Polar checkout, customer portal and HMAC-verified
+  subscription webhook driven by environment variables.
 - Server side filtering, sorting, pagination and CSV export, with missing values excluded rather
   than zeroed.
 - Durable watchlists and monitor rules: file store locally, Upstash on Vercel, explicit in-memory
@@ -176,17 +241,19 @@ discovery run of 50 markets is roughly five cents; trades and candles add rows a
 - Explicit demo mode when credentials are missing, with every row and every screen labelled.
 - Zod validation on every query and body, rate limits on writes, optional run secret, token
   redaction in error messages, and a status endpoint that exposes no secrets.
-- 67 unit tests across normalization, metrics, filtering and CSV, validation, the store, demo
-  determinism, event summarising and monitor evaluation.
-- Production build passes; every read endpoint and the write flows were smoke tested against
-  `next start`, in demo mode.
+- 101 unit tests across normalization, metrics, filtering and CSV, validation, the store, demo
+  determinism, event summarising, monitor evaluation, password hashing, sessions, plan limits,
+  per-account isolation and Polar webhook signatures.
+- Production build passes; sign up, sign in, plan gates, admin grants, multi-account isolation and
+  anonymous gating were smoke tested against `next start`.
 
 ## Pending, by design
 
 - **Background scheduler.** No queue or worker process. `vercel.json` schedules
   `GET /api/monitors/check` daily; the app will not poll on its own.
-- **Accounts and multi tenancy.** The store is single tenant. Add auth and a tenant prefix before
-  opening it to a team.
+- **Live Polar checkout.** The code is complete and tested against signed fixtures, but checkout is
+  only active once a Polar organization, Pro product and webhook secret are configured in the
+  environment.
 - **Kalshi event titles.** The Actor dataset has no event title field, so groups are derived from
   the event ticker.
 - **Level ladders from the Actor.** The Actor stores aggregate depth only. The ladder is read from
@@ -202,15 +269,19 @@ discovery run of 50 markets is roughly five cents; trades and candles add rows a
 ## Layout
 
 ```
-src/app/                 ten pages and every route handler
-src/app/api/             server only endpoints; the token lives here
+src/app/                 public landing, sign-in/sign-up, and the (app) group behind auth
+src/app/(app)/           ten terminal pages plus /admin and the signed-in shell layout
+src/app/api/             server only endpoints; secrets live here
+src/lib/auth/            password hashing, accounts, sessions, guards, plan entitlement
+src/lib/billing/         Polar client, checkout/portal, webhook signature verification
 src/lib/apify/           thin Apify REST client, timeout, redaction
-src/lib/data/            snapshot service, watchlists, monitors, overview, events
+src/lib/data/            snapshot service, watchlists, monitors, overview, events (per account)
 src/lib/kalshi/          normalize, metrics, query/CSV, order book
 src/lib/store/           file, Upstash and memory adapters behind one interface
 src/lib/demo/            deterministic sample rows for demo mode
 src/lib/validation/      Zod schemas, including a mirror of the Actor input schema
 src/lib/api/             response helpers, rate limits, run permission
+src/middleware.ts        edge gate: public pages vs everything needing a session cookie
 src/components/          shell, UI primitives, charts, shared bits
 test/                    unit tests, no network
 ```
@@ -220,5 +291,6 @@ test/                    unit tests, no network
 - Actor: [kalshi-market-intelligence](https://apify.com/m_ctim/kalshi-market-intelligence)
 - Arbitrage companion: [kalshi-polymarket-arbitrage](https://apify.com/m_ctim/kalshi-polymarket-arbitrage)
 
-Public Kalshi data only. No accounts, no cookies, no scraping behind a login. A missing value is
-shown as a dash, never as zero.
+Public Kalshi data only. No Kalshi account, no Kalshi cookies, no scraping behind a Kalshi login
+(the app's own user accounts and sessions are described above). A missing value is shown as a
+dash, never as zero.

@@ -19,11 +19,11 @@ function top<T>(rows: T[], compare: (a: T, b: T) => number, count: number): T[] 
     return [...rows].sort(compare).slice(0, count);
 }
 
-export async function buildOverview(): Promise<Overview> {
+export async function buildOverview(userId: string): Promise<Overview> {
     const [snapshot, watch, monitors, runResult, previous] = await Promise.all([
         loadSnapshot(),
-        watchlistTickers(),
-        listMonitors(),
+        watchlistTickers(userId),
+        listMonitors(userId),
         loadRuns(6),
         readPreviousMarkets(),
     ]);

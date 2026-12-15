@@ -1,5 +1,6 @@
 import { clientFromEnv } from '@/lib/apify/client';
 import { importRun, invalidateSnapshotMemo } from '@/lib/data/snapshot-service';
+import { requireUser } from '@/lib/auth/guard';
 import { ok, fail, errorResponse, writeLimit } from '@/lib/api/http';
 
 export const dynamic = 'force-dynamic';
@@ -9,6 +10,7 @@ export async function GET(_request: Request, context: { params: Promise<{ runId:
     const client = clientFromEnv();
     if (!client) return fail('Apify is not configured.', 412);
     try {
+        await requireUser();
         const { runId } = await context.params;
         const run = await client.getRun(runId);
         let preview: { items: unknown[]; itemCount: number | null } | null = null;
@@ -34,6 +36,7 @@ export async function POST(request: Request, context: { params: Promise<{ runId:
     const limited = writeLimit(request, 'runs:import', 20, 60_000);
     if (limited) return limited;
     try {
+        await requireUser();
         const { runId } = await context.params;
         const { snapshot, warnings } = await importRun(runId);
         invalidateSnapshotMemo();

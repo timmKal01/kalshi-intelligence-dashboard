@@ -1,6 +1,7 @@
 import { loadSnapshot } from '@/lib/data/snapshot-service';
 import { impliedProbability, median, moversFromCandles, probabilitySeriesFromCandles } from '@/lib/kalshi/metrics';
 import type { Market } from '@/types';
+import { requireUser } from '@/lib/auth/guard';
 import { ok, errorResponse } from '@/lib/api/http';
 
 export const dynamic = 'force-dynamic';
@@ -27,6 +28,7 @@ function distribution(markets: Market[]) {
 
 export async function GET() {
     try {
+        await requireUser();
         const snapshot = await loadSnapshot();
         const markets = snapshot.markets;
         const { buckets, priced } = distribution(markets);

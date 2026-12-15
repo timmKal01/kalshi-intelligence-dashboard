@@ -1,4 +1,5 @@
 import { importRun, loadSnapshot, readSnapshot } from '@/lib/data/snapshot-service';
+import { requireUser } from '@/lib/auth/guard';
 import { ok, errorResponse, writeLimit } from '@/lib/api/http';
 
 export const dynamic = 'force-dynamic';
@@ -6,6 +7,7 @@ export const runtime = 'nodejs';
 
 export async function GET(request: Request) {
     try {
+        await requireUser();
         const url = new URL(request.url);
         const cachedOnly = url.searchParams.get('cached') === '1';
         const snapshot = cachedOnly ? ((await readSnapshot()) ?? (await loadSnapshot())) : await loadSnapshot();
@@ -26,6 +28,7 @@ export async function POST(request: Request) {
     const limited = writeLimit(request, 'snapshot:refresh', 12, 60_000);
     if (limited) return limited;
     try {
+        await requireUser();
         const body = (await request.json().catch(() => ({}))) as { runId?: string };
         const { snapshot, warnings } = await importRun(body?.runId);
         return ok({

@@ -1,7 +1,6 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import './globals.css';
-import { Shell } from '@/components/layout/shell';
 import { ToastProvider } from '@/components/ui/primitives';
 
 export const metadata: Metadata = {
@@ -16,9 +15,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     return (
         <html lang="en">
             <body>
-                <ToastProvider>
-                    <Shell>{children}</Shell>
-                </ToastProvider>
+                <ToastProvider>{children}</ToastProvider>
             </body>
         </html>
     );

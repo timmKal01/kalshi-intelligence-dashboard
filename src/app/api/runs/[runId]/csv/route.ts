@@ -1,4 +1,6 @@
 import { clientFromEnv } from '@/lib/apify/client';
+import { requireUser } from '@/lib/auth/guard';
+import { hasFeature } from '@/lib/auth/entitlement';
 import { fail, errorResponse } from '@/lib/api/http';
 
 export const dynamic = 'force-dynamic';
@@ -15,6 +17,8 @@ export async function GET(_request: Request, context: { params: Promise<{ runId:
     const client = clientFromEnv();
     if (!client) return fail('Apify is not configured.', 412);
     try {
+        const user = await requireUser();
+        if (!hasFeature(user, 'csv')) return fail('CSV export is part of the Pro plan.', 403);
         const { runId } = await context.params;
         const run = await client.getRun(runId);
         if (!run.defaultDatasetId) return fail('That run has no default dataset.', 404);

@@ -1,6 +1,7 @@
 import { loadSnapshot, marketHistoryFromActor } from '@/lib/data/snapshot-service';
 import { depthFromLiquidity, probabilityOfCandle } from '@/lib/kalshi/metrics';
 import { normalizeMarket } from '@/lib/kalshi/normalize';
+import { requireUser } from '@/lib/auth/guard';
 import { ok, fail, errorResponse } from '@/lib/api/http';
 
 export const dynamic = 'force-dynamic';
@@ -8,6 +9,7 @@ export const runtime = 'nodejs';
 
 export async function GET(request: Request, context: { params: Promise<{ ticker: string }> }) {
     try {
+        await requireUser();
         const { ticker } = await context.params;
         const url = new URL(request.url);
         const includeHistory = url.searchParams.get('history') === '1';

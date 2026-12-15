@@ -2,6 +2,8 @@ import { loadSnapshot } from '@/lib/data/snapshot-service';
 import { createWatchlist, listWatchlists } from '@/lib/data/watchlists';
 import { impliedProbability } from '@/lib/kalshi/metrics';
 import { formatZodError, watchlistBodySchema } from '@/lib/validation';
+import { requireUser } from '@/lib/auth/guard';
+import { limitsFor } from '@/lib/auth/entitlement';
 import { ok, fail, errorResponse, writeLimit } from '@/lib/api/http';
 
 export const dynamic = 'force-dynamic';
@@ -17,7 +19,8 @@ interface WatchlistStats {
 
 export async function GET() {
     try {
-        const [watchlists, snapshot] = await Promise.all([listWatchlists(), loadSnapshot()]);
+        const user = await requireUser();
+        const [watchlists, snapshot] = await Promise.all([listWatchlists(user.id), loadSnapshot()]);
         const byTicker = new Map(snapshot.markets.map((market) => [market.marketTicker, market]));
         const stats: Record<string, WatchlistStats> = {};
         const memberTickers = new Set(watchlists.flatMap((watchlist) => watchlist.tickers));
@@ -65,7 +68,14 @@ export async function GET() {
                 bestProbabilityTicker: best?.ticker ?? null,
             };
         }
-        return ok({ watchlists, stats, members, provenance: snapshot.provenance, warnings: snapshot.warnings });
+        return ok({
+            watchlists,
+            stats,
+            members,
+            limit: limitsFor(user).watchlists,
+            provenance: snapshot.provenance,
+            warnings: snapshot.warnings,
+        });
     } catch (error) {
         return errorResponse(error);
     }
@@ -75,10 +85,11 @@ export async function POST(request: Request) {
     const limited = writeLimit(request, 'watchlists:write', 30, 60_000);
     if (limited) return limited;
     try {
+        const user = await requireUser();
         const body = await request.json().catch(() => null);
         const parsed = watchlistBodySchema.safeParse(body);
         if (!parsed.success) return fail(formatZodError(parsed.error), 422);
-        const watchlist = await createWatchlist(parsed.data.name, parsed.data.tickers);
+        const watchlist = await createWatchlist(user.id, parsed.data.name, parsed.data.tickers, limitsFor(user).watchlists);
         return ok(watchlist, { status: 201 });
     } catch (error) {
         return errorResponse(error);

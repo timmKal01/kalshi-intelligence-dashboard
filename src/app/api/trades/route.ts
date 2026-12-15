@@ -2,6 +2,8 @@ import { loadSnapshot } from '@/lib/data/snapshot-service';
 import { paginate } from '@/lib/kalshi/query';
 import { formatZodError, searchParamsToObject, tradesQuerySchema } from '@/lib/validation';
 import type { Trade } from '@/types';
+import { requireUser } from '@/lib/auth/guard';
+import { hasFeature } from '@/lib/auth/entitlement';
 import { ok, fail, errorResponse } from '@/lib/api/http';
 
 export const dynamic = 'force-dynamic';
@@ -18,10 +20,12 @@ const tradeCsv = (rows: Trade[]): string => {
 
 export async function GET(request: Request) {
     try {
+        const user = await requireUser();
         const url = new URL(request.url);
         const parsed = tradesQuerySchema.safeParse(searchParamsToObject(url.searchParams));
         if (!parsed.success) return fail(formatZodError(parsed.error), 422);
         const query = parsed.data;
+        if (query.format === 'csv' && !hasFeature(user, 'csv')) return fail('CSV export is part of the Pro plan.', 403);
 
         const snapshot = await loadSnapshot();
         const titles = new Map(snapshot.markets.map((market) => [market.marketTicker, market.title ?? '']));

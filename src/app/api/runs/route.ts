@@ -1,6 +1,8 @@
 import { isConfigured, clientFromEnv } from '@/lib/apify/client';
 import { loadRuns, invalidateSnapshotMemo } from '@/lib/data/snapshot-service';
 import { formatZodError, marketInputSchema } from '@/lib/validation';
+import { requireUser } from '@/lib/auth/guard';
+import { hasFeature } from '@/lib/auth/entitlement';
 import { checkRunPermission, ok, fail, errorResponse } from '@/lib/api/http';
 
 export const dynamic = 'force-dynamic';
@@ -8,6 +10,7 @@ export const runtime = 'nodejs';
 
 export async function GET() {
     try {
+        await requireUser();
         const { runs, error } = await loadRuns(20);
         return ok({ runs, configured: isConfigured(), actorId: process.env.APIFY_ACTOR_ID ?? null, error });
     } catch (error) {
@@ -23,6 +26,10 @@ export async function POST(request: Request) {
     if (!client) return fail('Apify is not configured. Set APIFY_TOKEN and APIFY_ACTOR_ID.', 412);
 
     try {
+        const user = await requireUser();
+        if (!hasFeature(user, 'runStart')) {
+            return fail('Starting Actor runs from the dashboard is part of the Pro plan. Imports stay open.', 403);
+        }
         const body = await request.json().catch(() => null);
         const parsed = marketInputSchema.safeParse(body ?? {});
         if (!parsed.success) return fail(formatZodError(parsed.error), 422);

@@ -1,21 +1,38 @@
 import type { Watchlist } from '@/types';
-import { getStore, STORE_KEYS } from '@/lib/store';
+import { getStore } from '@/lib/store';
+
+/**
+ * Watchlists are per account. The key carries the user id, so one user's list
+ * can never be read or changed by another, even if an id is guessed.
+ */
 
 const MAX_WATCHLISTS = 50;
 const MAX_TICKERS = 500;
 
-export async function listWatchlists(): Promise<Watchlist[]> {
-    const stored = await getStore().read<Watchlist[]>(STORE_KEYS.watchlists);
+function key(userId: string): string {
+    if (!/^[a-zA-Z0-9-]{8,64}$/.test(userId)) throw new Error('Invalid account id.');
+    return `watchlists:${userId}`;
+}
+
+export async function listWatchlists(userId: string): Promise<Watchlist[]> {
+    const stored = await getStore().read<Watchlist[]>(key(userId));
     return Array.isArray(stored) ? stored : [];
 }
 
-async function save(watchlists: Watchlist[]) {
-    await getStore().write(STORE_KEYS.watchlists, watchlists.slice(0, MAX_WATCHLISTS));
+async function save(userId: string, watchlists: Watchlist[], limit = MAX_WATCHLISTS) {
+    await getStore().write(key(userId), watchlists.slice(0, Math.min(limit, MAX_WATCHLISTS)));
 }
 
-export async function createWatchlist(name: string, tickers: string[] = []): Promise<Watchlist> {
-    const existing = await listWatchlists();
-    if (existing.length >= MAX_WATCHLISTS) throw new Error(`Watchlists are capped at ${MAX_WATCHLISTS}.`);
+export async function createWatchlist(
+    userId: string,
+    name: string,
+    tickers: string[] = [],
+    limit = MAX_WATCHLISTS,
+): Promise<Watchlist> {
+    const existing = await listWatchlists(userId);
+    if (existing.length >= Math.min(limit, MAX_WATCHLISTS)) {
+        throw Object.assign(new Error(`Your plan allows ${Math.min(limit, MAX_WATCHLISTS)} watchlists.`), { status: 403 });
+    }
     const now = new Date().toISOString();
     const watchlist: Watchlist = {
         id: crypto.randomUUID(),
@@ -24,15 +41,17 @@ export async function createWatchlist(name: string, tickers: string[] = []): Pro
         createdAt: now,
         updatedAt: now,
     };
-    await save([watchlist, ...existing]);
+    await save(userId, [watchlist, ...existing], limit);
     return watchlist;
 }
 
 export async function updateWatchlist(
+    userId: string,
     id: string,
     patch: { name?: string; tickers?: string[]; add?: string; remove?: string },
+    limit = MAX_WATCHLISTS,
 ): Promise<Watchlist | null> {
-    const watchlists = await listWatchlists();
+    const watchlists = await listWatchlists(userId);
     const index = watchlists.findIndex((watchlist) => watchlist.id === id);
     if (index === -1) return null;
     const current = watchlists[index];
@@ -48,20 +67,20 @@ export async function updateWatchlist(
         updatedAt: new Date().toISOString(),
     };
     watchlists[index] = updated;
-    await save(watchlists);
+    await save(userId, watchlists, limit);
     return updated;
 }
 
-export async function deleteWatchlist(id: string): Promise<boolean> {
-    const watchlists = await listWatchlists();
+export async function deleteWatchlist(userId: string, id: string): Promise<boolean> {
+    const watchlists = await listWatchlists(userId);
     const next = watchlists.filter((watchlist) => watchlist.id !== id);
     if (next.length === watchlists.length) return false;
-    await save(next);
+    await save(userId, next);
     return true;
 }
 
-export async function watchlistTickers(): Promise<{ tickers: string[]; watchlists: number }> {
-    const watchlists = await listWatchlists();
+export async function watchlistTickers(userId: string): Promise<{ tickers: string[]; watchlists: number }> {
+    const watchlists = await listWatchlists(userId);
     const tickers = [...new Set(watchlists.flatMap((watchlist) => watchlist.tickers))];
     return { tickers, watchlists: watchlists.length };
 }

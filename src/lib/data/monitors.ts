@@ -1,27 +1,49 @@
 import type { Alert, Market, MonitorRule, MonitorRuleType, Snapshot, MonitorBaselineEntry } from '@/types';
-import { getStore, STORE_KEYS } from '@/lib/store';
+import { getStore } from '@/lib/store';
 import { impliedProbability } from '@/lib/kalshi/metrics';
+import { listUsers } from '@/lib/auth/users';
+
+/**
+ * Monitor rules and the alerts they fired are per account. The cron path walks
+ * every account; the in-app path only evaluates the signed in one.
+ */
 
 const MAX_MONITORS = 40;
 const MAX_ALERTS = 200;
 
-export async function listMonitors(): Promise<MonitorRule[]> {
-    const stored = await getStore().read<MonitorRule[]>(STORE_KEYS.monitors);
+function monitorKey(userId: string): string {
+    if (!/^[a-zA-Z0-9-]{8,64}$/.test(userId)) throw new Error('Invalid account id.');
+    return `monitors:${userId}`;
+}
+
+function alertKey(userId: string): string {
+    if (!/^[a-zA-Z0-9-]{8,64}$/.test(userId)) throw new Error('Invalid account id.');
+    return `alerts:${userId}`;
+}
+
+export async function listMonitors(userId: string): Promise<MonitorRule[]> {
+    const stored = await getStore().read<MonitorRule[]>(monitorKey(userId));
     return Array.isArray(stored) ? stored : [];
 }
 
-async function save(monitors: MonitorRule[]) {
-    await getStore().write(STORE_KEYS.monitors, monitors.slice(0, MAX_MONITORS));
+async function save(userId: string, monitors: MonitorRule[], limit = MAX_MONITORS) {
+    await getStore().write(monitorKey(userId), monitors.slice(0, Math.min(limit, MAX_MONITORS)));
 }
 
-export async function listAlerts(): Promise<Alert[]> {
-    const stored = await getStore().read<Alert[]>(STORE_KEYS.alerts);
+export async function listAlerts(userId: string): Promise<Alert[]> {
+    const stored = await getStore().read<Alert[]>(alertKey(userId));
     return Array.isArray(stored) ? stored : [];
 }
 
-export async function createMonitor(input: Omit<MonitorRule, 'id' | 'createdAt' | 'updatedAt'>): Promise<MonitorRule> {
-    const existing = await listMonitors();
-    if (existing.length >= MAX_MONITORS) throw new Error(`Monitors are capped at ${MAX_MONITORS}.`);
+export async function createMonitor(
+    userId: string,
+    input: Omit<MonitorRule, 'id' | 'createdAt' | 'updatedAt'>,
+    limit = MAX_MONITORS,
+): Promise<MonitorRule> {
+    const existing = await listMonitors(userId);
+    if (existing.length >= Math.min(limit, MAX_MONITORS)) {
+        throw Object.assign(new Error(`Your plan allows ${Math.min(limit, MAX_MONITORS)} monitor rules.`), { status: 403 });
+    }
     const now = new Date().toISOString();
     const monitor: MonitorRule = {
         ...input,
@@ -32,25 +54,25 @@ export async function createMonitor(input: Omit<MonitorRule, 'id' | 'createdAt' 
         lastCheckedAt: null,
         baseline: {},
     };
-    await save([monitor, ...existing]);
+    await save(userId, [monitor, ...existing], limit);
     return monitor;
 }
 
-export async function updateMonitor(id: string, patch: Partial<MonitorRule>): Promise<MonitorRule | null> {
-    const monitors = await listMonitors();
+export async function updateMonitor(userId: string, id: string, patch: Partial<MonitorRule>): Promise<MonitorRule | null> {
+    const monitors = await listMonitors(userId);
     const index = monitors.findIndex((monitor) => monitor.id === id);
     if (index === -1) return null;
     const updated: MonitorRule = { ...monitors[index], ...patch, id: monitors[index].id, updatedAt: new Date().toISOString() };
     monitors[index] = updated;
-    await save(monitors);
+    await save(userId, monitors);
     return updated;
 }
 
-export async function deleteMonitor(id: string): Promise<boolean> {
-    const monitors = await listMonitors();
+export async function deleteMonitor(userId: string, id: string): Promise<boolean> {
+    const monitors = await listMonitors(userId);
     const next = monitors.filter((monitor) => monitor.id !== id);
     if (next.length === monitors.length) return false;
-    await save(next);
+    await save(userId, next);
     return true;
 }
 
@@ -66,8 +88,8 @@ interface EvaluateResult {
  * route, or Vercel Cron does in production. The first check stores a baseline
  * and reports nothing, so a brand new monitor never fires on its own baseline.
  */
-export async function evaluateMonitors(snapshot: Snapshot): Promise<EvaluateResult> {
-    const monitors = await listMonitors();
+export async function evaluateMonitors(snapshot: Snapshot, userId: string): Promise<EvaluateResult> {
+    const monitors = await listMonitors(userId);
     const alerts: Alert[] = [];
     const now = new Date();
     const nowIso = now.toISOString();
@@ -138,13 +160,34 @@ export async function evaluateMonitors(snapshot: Snapshot): Promise<EvaluateResu
         monitor.updatedAt = nowIso;
     }
 
-    if (checked) await save(monitors);
+    if (checked) await save(userId, monitors);
     if (alerts.length) {
-        const existing = await listAlerts();
-        await getStore().write(STORE_KEYS.alerts, [...alerts, ...existing].slice(0, MAX_ALERTS));
-        await deliverWebhook(alerts, demo);
+        const existing = await listAlerts(userId);
+        await getStore().write(alertKey(userId), [...alerts, ...existing].slice(0, MAX_ALERTS));
+        await deliverWebhook(alerts, demo, userId);
     }
     return { alerts, checked, skipped, demo };
+}
+
+/** The scheduled path: every account, one failure never stops the rest. */
+export async function evaluateAllMonitors(snapshot: Snapshot): Promise<EvaluateResult & { accounts: number }> {
+    const users = await listUsers();
+    const total: EvaluateResult & { accounts: number } = { alerts: [], checked: 0, skipped: 0, demo: snapshot.provenance.mode === 'demo', accounts: 0 };
+    for (const user of users) {
+        if (user.disabled) continue;
+        const monitors = await listMonitors(user.id).catch(() => []);
+        if (!monitors.length) continue;
+        total.accounts += 1;
+        try {
+            const result = await evaluateMonitors(snapshot, user.id);
+            total.alerts.push(...result.alerts);
+            total.checked += result.checked;
+            total.skipped += result.skipped;
+        } catch {
+            // Keep going: one account with a bad rule must not block the others.
+        }
+    }
+    return total;
 }
 
 function observe(
@@ -226,14 +269,17 @@ function evaluate(
     }
 }
 
-async function deliverWebhook(alerts: Alert[], demo: boolean) {
+async function deliverWebhook(alerts: Alert[], demo: boolean, userId: string) {
     const url = process.env.ALERT_WEBHOOK_URL;
     if (!url) return;
     try {
         await fetch(url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', ...(process.env.ALERT_WEBHOOK_SECRET ? { 'x-alert-secret': process.env.ALERT_WEBHOOK_SECRET } : {}) },
-            body: JSON.stringify({ source: 'kalshi-intelligence-dashboard', demo, count: alerts.length, alerts }),
+            headers: {
+                'Content-Type': 'application/json',
+                ...(process.env.ALERT_WEBHOOK_SECRET ? { 'x-alert-secret': process.env.ALERT_WEBHOOK_SECRET } : {}),
+            },
+            body: JSON.stringify({ source: 'kalshi-intelligence-dashboard', demo, count: alerts.length, account: userId, alerts }),
             signal: AbortSignal.timeout(8000),
         });
     } catch {
@@ -245,10 +291,11 @@ export function monitorSummary(monitors: MonitorRule[]) {
     return {
         total: monitors.length,
         enabled: monitors.filter((monitor) => monitor.enabled).length,
-        lastCheckedAt: monitors
-            .map((monitor) => monitor.lastCheckedAt)
-            .filter((value): value is string => Boolean(value))
-            .sort()
-            .at(-1) ?? null,
+        lastCheckedAt:
+            monitors
+                .map((monitor) => monitor.lastCheckedAt)
+                .filter((value): value is string => Boolean(value))
+                .sort()
+                .at(-1) ?? null,
     };
 }

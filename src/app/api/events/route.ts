@@ -1,6 +1,7 @@
 import { loadSnapshot } from '@/lib/data/snapshot-service';
 import { summariseEvents } from '@/lib/data/events';
 import { paginate } from '@/lib/kalshi/query';
+import { requireUser } from '@/lib/auth/guard';
 import { ok, errorResponse } from '@/lib/api/http';
 
 export const dynamic = 'force-dynamic';
@@ -8,6 +9,7 @@ export const runtime = 'nodejs';
 
 export async function GET(request: Request) {
     try {
+        await requireUser();
         const url = new URL(request.url);
         const query = (url.searchParams.get('q') ?? '').toLowerCase().trim();
         const category = (url.searchParams.get('category') ?? '').toLowerCase().trim();
