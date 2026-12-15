@@ -52,6 +52,7 @@ interface Teaser {
         free: { label: string; markets: number; watchlists: number; monitors: number; csv: boolean; liveLevels: boolean; runStart: boolean };
         pro: { label: string; markets: number; watchlists: number; monitors: number; csv: boolean; liveLevels: boolean; runStart: boolean };
     };
+    billing: { configured: boolean };
 }
 
 const FEATURES = [
@@ -273,8 +274,10 @@ export default function LandingPage() {
                 <section id="pricing" className="mx-auto max-w-6xl px-4 pb-16">
                     <h2 className="text-xl font-semibold tracking-tight text-ink">Plans</h2>
                     <p className="mt-1 max-w-2xl text-[12.5px] leading-relaxed text-muted">
-                        Create an account and use the Free plan for as long as you like. Pro unlocks larger limits and exports. Payments are
-                        handled by Polar as merchant of record, and the current price is shown on the checkout page.
+                        Create an account and use the Free plan for as long as you like. Pro unlocks larger limits and exports.{' '}
+                        {data?.billing.configured
+                            ? 'Payments are handled by Polar as merchant of record, and the current price is shown on the checkout page.'
+                            : 'Online billing is not connected on this deployment yet: the owner grants Pro by hand for now, and the checkout link turns on once Polar is configured.'}
                     </p>
                     <div className="mt-5 grid gap-3 md:grid-cols-2">
                         <Panel>
@@ -298,7 +301,11 @@ export default function LandingPage() {
                             ) : null}
                         </Panel>
                         <Panel>
-                            <PanelHeader title="Pro" subtitle="Billed through Polar, cancel any time" action={<Badge tone="up">Pro</Badge>} />
+                            <PanelHeader
+                                title="Pro"
+                                subtitle={data?.billing.configured === false ? 'Online checkout is not connected on this deployment yet' : 'Billed through Polar, cancel any time'}
+                                action={<Badge tone="up">Pro</Badge>}
+                            />
                             <ul className="space-y-2 p-4 text-[12px] text-muted">
                                 {planRows(data?.plans.pro ?? { label: 'Pro', markets: 5000, watchlists: 50, monitors: 40, csv: true, liveLevels: true, runStart: true }).map((row) => (
                                     <li key={row} className="flex items-start gap-2">
@@ -317,7 +324,7 @@ export default function LandingPage() {
                                 ) : (
                                     <Link href="/sign-up">
                                         <Button variant="primary" size="sm">
-                                            Create an account, then upgrade
+                                            {data?.billing.configured === false ? 'Create a free account' : 'Create an account, then upgrade'}
                                         </Button>
                                     </Link>
                                 )}

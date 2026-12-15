@@ -3,6 +3,7 @@ import { isConfigured } from '@/lib/apify/client';
 import { aggregateMetrics, impliedProbability } from '@/lib/kalshi/metrics';
 import { sortMarkets } from '@/lib/kalshi/query';
 import { PLANS } from '@/lib/auth/entitlement';
+import { billingConfigured } from '@/lib/billing/polar';
 import { ok, errorResponse, rateLimit, clientIp, fail } from '@/lib/api/http';
 
 export const dynamic = 'force-dynamic';
@@ -27,6 +28,9 @@ export async function GET(request: Request) {
             free: PLANS.free,
             pro: PLANS.pro,
         };
+        // True only when Polar checkout is actually wired up on this deployment,
+        // so the landing page never advertises a checkout that would answer 412.
+        const billing = { configured: billingConfigured() };
 
         if (!snapshot) {
             return ok({
@@ -34,6 +38,7 @@ export async function GET(request: Request) {
                 metrics: null,
                 markets: [],
                 plans,
+                billing,
                 provenance: { mode: 'demo', demoReason: 'No snapshot has been imported yet.' },
             });
         }
@@ -74,6 +79,7 @@ export async function GET(request: Request) {
             },
             markets,
             plans,
+            billing,
         });
     } catch (error) {
         return errorResponse(error);
